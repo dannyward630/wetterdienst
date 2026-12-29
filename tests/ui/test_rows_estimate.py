@@ -23,6 +23,7 @@ from wetterdienst.metadata.resolution import count_readings
 from wetterdienst.model.request import local_date_end_key
 from wetterdienst.model.result import StationsFilter
 from wetterdienst.model.station_order import counted_end
+from wetterdienst.provider.dwd.derived import DwdDerivedRequest
 from wetterdienst.provider.dwd.dmo import DwdDmoRequest
 from wetterdienst.provider.dwd.mosmix import DwdMosmixRequest
 from wetterdienst.provider.dwd.observation import DwdObservationRequest
@@ -419,6 +420,14 @@ def test_a_window_of_any_year_is_estimated(parameters: str, start: tuple, end: t
     )
 
     assert estimate_largest_station_rows_read(_stations_of(request, 1, **_RECORD)) >= 0
+
+
+def test_a_recent_release_cannot_reach_before_year_one() -> None:
+    """A station without dates gets a bounded estimate even in the first year (GH-5298)."""
+    first = dt.datetime.min.replace(tzinfo=_UTC)
+    request = DwdDerivedRequest(parameters="daily/soil", periods="recent", start=first, end=first)
+
+    assert estimate_rows(_stations_of(request, 1)) == len(request.parameters)
 
 
 def test_an_urban_dataset_of_10_minutes_is_one_archive_of_the_whole_record() -> None:

@@ -109,6 +109,7 @@ def count_readings(
     readings happen to fall does not change how many of them fit in the window. The calendar
     resolutions are counted from the anchors instead, since a reading of a month or a year is
     dated to its first day and a window that begins mid-month does not contain that anchor.
+    A window that begins after the last representable anchor holds no such readings.
 
     `own_stamp` says that `start_date` is a reading's own timestamp and not the start of a window: a monthly or annual
     reading dated at any time of the 1st (06:00, say) is that month's or year's, so it is counted, where a window that
@@ -120,21 +121,21 @@ def count_readings(
         return None
     if end_date < start_date:
         return 0
-    if resolution == Resolution.MONTHLY:
-        anchor = start_date.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    if resolution in (Resolution.MONTHLY, Resolution.ANNUAL):
+        monthly = resolution == Resolution.MONTHLY
+        month = start_date.month if monthly else 1
+        anchor = start_date.replace(month=month, day=1, hour=0, minute=0, second=0, microsecond=0)
         if (anchor.date() < start_date.date()) if own_stamp else (anchor < start_date):
-            anchor = anchor.replace(
-                year=anchor.year + anchor.month // 12,
-                month=anchor.month % 12 + 1,
-            )
+            if monthly and month < 12:
+                anchor = anchor.replace(month=month + 1)
+            elif anchor.year == dt.MAXYEAR:
+                return 0
+            else:
+                anchor = anchor.replace(year=anchor.year + 1, month=1)
         if anchor > end_date:
             return 0
-        return (end_date.year - anchor.year) * 12 + end_date.month - anchor.month + 1
-    if resolution == Resolution.ANNUAL:
-        anchor = start_date.replace(month=1, day=1, hour=0, minute=0, second=0, microsecond=0)
-        if (anchor.date() < start_date.date()) if own_stamp else (anchor < start_date):
-            anchor = anchor.replace(year=anchor.year + 1)
-        if anchor > end_date:
-            return 0
-        return end_date.year - anchor.year + 1
+        years = end_date.year - anchor.year
+        if monthly:
+            return years * 12 + end_date.month - anchor.month + 1
+        return years + 1
     return (end_date - start_date) // _RESOLUTION_STEPS[resolution] + 1

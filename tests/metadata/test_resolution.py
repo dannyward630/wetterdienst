@@ -69,6 +69,19 @@ def test_count_readings_of_a_calendar_step(
     assert count_readings(resolution, start_date, end_date) == expected
 
 
+@pytest.mark.parametrize(("resolution", "month"), [(Resolution.ANNUAL, 1), (Resolution.MONTHLY, 12)])
+def test_count_readings_at_the_last_calendar_anchor(resolution: Resolution, month: int) -> None:
+    """A window can pass the last anchor, and a reading later on its first day still belongs to it (GH-5298)."""
+    anchor = dt.datetime(dt.MAXYEAR, month, 1, tzinfo=UTC)
+    later = anchor.replace(hour=6)
+    end = dt.datetime.max.replace(tzinfo=UTC)
+
+    assert count_readings(resolution, anchor, end) == 1
+    assert count_readings(resolution, later, end) == 0
+    assert count_readings(resolution, later, end, own_stamp=True) == 1
+    assert count_readings(resolution, end, end, own_stamp=True) == 0
+
+
 def test_count_readings_of_a_resolution_without_an_interval() -> None:
     """Test that a resolution naming no interval answers with nothing rather than with a number.
 

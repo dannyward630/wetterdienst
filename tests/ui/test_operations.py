@@ -570,6 +570,10 @@ def test_the_start_of_an_unpublished_record_is_assumed_from_the_periods_of_the_d
     assert _assumed_start([Period.NOW], end) == dt.datetime(2024, 5, 30, tzinfo=dt.UTC)
     assert _assumed_start([Period.FUTURE], end) is None
 
+    earliest = dt.datetime.min.replace(tzinfo=dt.UTC)
+    assert _assumed_start([Period.RECENT], earliest + dt.timedelta(days=1)) == earliest
+    assert _assumed_start([Period.NOW], earliest) == earliest
+
 
 def test_a_request_for_a_provider_without_record_bounds_is_held_to_the_row_limit(
     client: TestClient, monkeypatch: pytest.MonkeyPatch

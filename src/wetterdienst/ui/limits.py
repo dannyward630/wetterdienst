@@ -359,6 +359,12 @@ _ASSUMED_RECENT_SPAN = dt.timedelta(days=731)
 _ASSUMED_NOW_SPAN = dt.timedelta(days=2)
 
 
+def _span_start(end: dt.datetime, span: dt.timedelta) -> dt.datetime:
+    """Give the start of a lookback, bounded by the first representable date in the same time zone."""
+    earliest = dt.datetime.min.replace(tzinfo=end.tzinfo)
+    return end - min(span, end - earliest)
+
+
 def _assumed_start(
     periods: Iterable[Period], end: dt.datetime, recent_span: dt.timedelta = _ASSUMED_RECENT_SPAN
 ) -> dt.datetime | None:
@@ -372,9 +378,9 @@ def _assumed_start(
     if Period.HISTORICAL in periods:
         return _ASSUMED_RECORD_START
     if Period.RECENT in periods:
-        return end - recent_span
+        return _span_start(end, recent_span)
     if Period.NOW in periods:
-        return end - _ASSUMED_NOW_SPAN
+        return _span_start(end, _ASSUMED_NOW_SPAN)
     return None
 
 
@@ -395,7 +401,7 @@ def _start_of_periods_read(
         span = request._now_span_of(dataset)  # noqa: SLF001
     else:
         span = None
-    return end - span if span is not None else None
+    return _span_start(end, span) if span is not None else None
 
 
 def _utc(value: dt.datetime) -> dt.datetime:
