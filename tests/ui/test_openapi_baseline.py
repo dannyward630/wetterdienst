@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 from tests.ui.openapi_baseline import RELEASE, project_version, read_baseline
-from tests.ui.openapi_diff import ACCEPTED_BREAKS, CLOSED_RESPONSE_ENUMS, breaking_changes, unaccepted
+from tests.ui.openapi_diff import ACCEPTED_BREAKS, CLOSED_RESPONSE_ENUMS, breaking_changes, schema_breaks, unaccepted
 from tests.ui.openapi_snapshot import build_document, installed_versions, locked_versions
 
 if TYPE_CHECKING:
@@ -2112,3 +2112,50 @@ def test_the_formats_of_keys_that_were_of_several_types_are_read() -> None:
     }
 
     assert _both(dated, _NUMBERS)[1] == [" keys: format changed from date or date-time to none"]
+
+
+@pytest.mark.parametrize(
+    "keys",
+    [
+        pytest.param({"anyOf": [{"type": "string"}, {"type": "integer"}]}, id="union"),
+        pytest.param({"enum": ["a", 1]}, id="mixed-enum"),
+    ],
+)
+def test_untyped_key_constraints_do_not_invent_a_type_change(keys: dict[str, Any]) -> None:
+    """A limit on key length should be reported as a limit, irrespective of key type."""
+    before = {**_NUMBERS, "propertyNames": keys}
+    after = {**_NUMBERS, "propertyNames": {"minLength": 2}}
+
+    assert _both(before, after)[1] == [" keys: minLength became 2"]
+    before["propertyNames"] = {**keys, "minLength": 2}
+    assert _both(before, after)[1] == []
+
+
+@pytest.mark.parametrize("media", ["application/x-www-form-urlencoded", "multipart/form-data"])
+def test_implicit_extra_form_fields_are_still_allowed(media: str) -> None:
+    """Omitting additionalProperties leaves the form open to extra keys."""
+    form = {"type": "object", "properties": {"x": {"type": "string"}}}
+    documents = [_document(), _document(), _document()]
+    for document, schema in zip(
+        documents, ({**form, "additionalProperties": True}, form, {**form, "additionalProperties": False}), strict=True
+    ):
+        _at(document, *_OP)["requestBody"] = {"content": {media: {"schema": schema}}}
+
+    before, implicit, closed = documents
+    assert breaking_changes(before, implicit) == []
+    assert breaking_changes(before, closed) == [
+        f"GET /api/v1/things: request body {media}: is no longer an object of any key"
+    ]
+
+
+def test_a_directly_recursive_union_compares_its_concrete_alternatives() -> None:
+    """A direct reference to the union contributes no separate value."""
+    reference = {"$ref": "#/$defs/A"}
+    before = {"$defs": {"A": {"anyOf": [reference, {"type": "string"}]}}}
+    after = {"$defs": {"A": {"anyOf": [reference, {"type": "integer"}]}}}
+
+    assert schema_breaks(before, before, "value", reference, reference) == []
+    assert schema_breaks(before, after, "value", reference, reference) == [
+        "value: string is no longer one of the alternatives"
+    ]
+    assert schema_breaks(before, {}, "value", reference, {"type": "string"}) == []

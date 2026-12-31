@@ -116,6 +116,13 @@ class _Document:
             for part in reference.removeprefix("#/").split("/"):
                 target = target[part]
             node = {**target, **{key: value for key, value in node.items() if key != "$ref"}}
+        # A direct self-reference in a union adds no concrete alternative. Leave references inside
+        # objects and arrays to the comparison guard, since those describe nested values.
+        for union in ("anyOf", "oneOf"):
+            if seen and (alternatives := node.get(union)):
+                concrete = [alternative for alternative in alternatives if alternative.get("$ref") not in seen]
+                if len(concrete) != len(alternatives):
+                    node = {**node, union: concrete}
         return node
 
 
@@ -243,19 +250,21 @@ def _texts(document: _Document, node: dict[str, Any], seen: frozenset[str]) -> d
     return {**node, "type": "string"}
 
 
-def _as_form(document: _Document, media: str, schema: dict[str, Any]) -> dict[str, Any]:
-    """Type the untyped fields of a form's body as text, as a parameter's value is; any other body stays."""
+def _as_form(document: _Document, media: str, schema: dict[str, Any], *, baseline: bool) -> dict[str, Any]:
+    """Keep additional fields open by default, and type the baseline's untyped fields as text."""
     if media not in ("application/x-www-form-urlencoded", "multipart/form-data"):
         return schema
     node = document.resolve(schema)
     typed = dict(node)
     for union in ("anyOf", "oneOf"):
         if alternatives := node.get(union):
-            typed[union] = [_as_form(document, media, alternative) for alternative in alternatives]
-    if fields := node.get("properties"):
+            typed[union] = [_as_form(document, media, alternative, baseline=baseline) for alternative in alternatives]
+    if baseline and (fields := node.get("properties")):
         typed["properties"] = {name: _as_text(document, field) for name, field in fields.items()}
-    # the fields a form takes beside those it names
-    if (others := node.get("additionalProperties")) is True or isinstance(others, dict):
+    # Forms allow fields they do not name unless they expressly close them.
+    if "additionalProperties" not in node and (node.get("type") == "object" or "properties" in node):
+        typed["additionalProperties"] = True
+    elif baseline and ((others := node.get("additionalProperties")) is True or isinstance(others, dict)):
         typed["additionalProperties"] = _as_text(document, {} if others is True else others)
     if typed == node:
         return schema
@@ -282,8 +291,8 @@ def _request_body(
                 old,
                 new,
                 f"{where}: request body {media}",
-                _as_form(old, media, old_media.get("schema", {})),
-                new_media.get("schema", {}),
+                _as_form(old, media, old_media.get("schema", {}), baseline=True),
+                _as_form(new, media, new_media.get("schema", {}), baseline=False),
                 asked=True,
             )
     return found
@@ -856,15 +865,13 @@ def _key_names(
     pydantic writes a map of constrained keys so, and refuses any other key.
     """
     before, after = _names_of(old_node), _names_of(new_node)
-    if before is None and after is None:
+    if before is False or (before is None and after is None):
         return []
     new_type = _type_of(new_node)
     if new_type is not None and "object" not in _as_set(new_type):
         return []
     # an object closed to its members has no keys of any name, whether they were never there or are not any more
     if any("propertyNames" not in node and _is_closed(node) for node in (old_node, new_node)):
-        return []
-    if before is False:
         return []
     if after is False:
         return [f"{where} keys: is no longer {'taken' if asked else 'given'}"]
@@ -886,6 +893,14 @@ def _key_names(
     if not (_says_something(new, after) if asked else _says_something(old, before)):
         # (the format of a key is told all the same: a generated client types its keys by it)
         return _format(f"{where} keys", _formats(old, held(old, before)), _formats(new, held(new, after)))
+    if isinstance(before, dict) and isinstance(after, dict):
+        before_types, after_types = _types_of(old, before), _types_of(new, after)
+        if (len(before_types) > 1 and not after_types) or (len(after_types) > 1 and not before_types):
+            # A keyword such as minLength constrains the serialized key without declaring its type.
+            # Compare those constraints without assigning one of the other side's alternatives to it.
+            before_constraints = old.resolve(before) | _formats(old, before)
+            after_constraints = new.resolve(after) | _formats(new, after)
+            return _members(f"{where} keys", before_constraints, after_constraints, asked=asked)
     return _schema(old, new, f"{where} keys", held(old, before), held(new, after), asked=asked, seen=seen)
 
 
