@@ -1341,6 +1341,30 @@ def test_a_field_titled_like_a_component_is_not_taken_for_it(rest: dict[str, Any
     assert breaking_changes(*documents) == []
 
 
+@pytest.mark.parametrize("untyped", [{}, {"description": "Any value", "x-note": "unchanged"}])
+def test_a_typed_value_that_becomes_unconstrained(untyped: dict[str, Any]) -> None:
+    """An unconstrained schema still takes the old request, but may give any response."""
+    typed = {"type": "object", "properties": {"v": {}}}
+
+    assert _both(typed, untyped) == ([": is no longer typed"], [])
+
+
+def test_an_integer_answer_that_becomes_untyped_is_a_finding() -> None:
+    """The contract warns when a response can now be a different type."""
+    assert _both({"type": "integer"}, {}) == ([": is no longer typed"], [])
+
+
+def test_a_named_key_added_to_a_pattern_only_map_uses_its_pattern_type() -> None:
+    """A matching key still has the pattern's type when it is also declared by name."""
+    numbers = {"type": "object", "patternProperties": {"^a": {"type": "number"}}}
+    valid = _with_member(numbers, "ab", {"type": "number"})
+    wrong = _with_member(numbers, "ab", {"type": "string"})
+    message = [": member ab is no value of the map it was added to"]
+
+    assert _both(numbers, valid) == ([], [])
+    assert _both(numbers, wrong) == (message, message)
+
+
 def _both(before: dict[str, Any], after: dict[str, Any]) -> tuple[list[str], list[str]]:
     """Put a schema of its own into the answer and the request body, before and after, and give the findings of each."""
     answers, asked = _map_change(before, after)

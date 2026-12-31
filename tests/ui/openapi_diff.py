@@ -40,7 +40,8 @@ break of a request and none of a response (GH-3889).
 
 Everything else is additive and passes: a new path, operation, optional parameter, member, status, enum member or
 media type, a new alternative of what a request takes, and a looser bound or no pattern. The by-convention rule of the
-compatibility policy is that a tighter default or bound is a break, and this is what holds it.
+compatibility policy is that a tighter default or bound is a break, and this is what holds it. Replacing a typed
+schema with an unconstrained one widens what a request can take, and is a finding if it widens what an answer can give.
 
 Two objects or arrays of a union that have one name (the component they refer to, else their title; of an array that
 of its items) are one schema, before and after, and are compared member by member (GH-4913). Two that swap their names
@@ -361,6 +362,11 @@ def _schema(
         return found + _union(
             old, new, where, old_alternatives or [raw_old], new_alternatives or [raw_new], asked=asked, seen=seen
         )
+    if bare and not _says_something(new, new_node):
+        changes = _members(where, old_node, new_node, asked=asked)
+        if not asked and not changes and _says_something(old, old_node):
+            changes.append(f"{where}: is no longer typed")
+        return found + changes
     old_type, new_type = _type_of(old_node), _type_of(new_node)
     # a response whose types are fewer now (`["number", "null"]` that is `"number"`) is narrowed, not changed
     narrowed = (
@@ -693,10 +699,11 @@ def _map(
             return [f"{where}: is no longer an object of any key"]
         # a request's `true` took what `{}` takes; an answer's is left alone, as it was before GH-4916
         before = {} if values is True and asked else values
-        if not isinstance(before, dict) or not _says_something(new, new_values):
-            return []
-        # values that were held to nothing and are held to something now
-        return _values(old, new, f"{where}{{}}", before, new_values, asked=asked, seen=seen)
+        found = _named_keys(old, new, where, old_node, new_node, asked=asked, seen=seen)
+        if isinstance(before, dict) and _says_something(new, new_values):
+            # values that were held to nothing and are held to something now
+            found += _values(old, new, f"{where}{{}}", before, new_values, asked=asked, seen=seen)
+        return found
     new_properties = new_node.get("properties", {})
     found = []
     if _says_something(new, new_values):
@@ -720,13 +727,15 @@ def _named_keys(
     seen: frozenset[tuple[str, str]],
 ) -> list[str]:
     """Hold each member added beside a map's keys to what its key held before (GH-4916)."""
-    values, patterns = old_node["additionalProperties"], old_node.get("patternProperties", {})
+    values, patterns = old_node.get("additionalProperties"), old_node.get("patternProperties", {})
+    if not patterns and not _says_something(old, values):
+        return []
     old_properties, new_properties = old_node.get("properties", {}), new_node.get("properties", {})
     found = []
     # a key that has a member of its own now: whoever reads or sends the map meets it as one of the values
     for name in sorted(new_properties.keys() - old_properties.keys()):
         value = next((schema for pattern, schema in patterns.items() if re.search(pattern, name)), values)
-        if _values(old, new, where, value, new_properties[name], asked=asked, seen=seen):
+        if isinstance(value, dict) and _values(old, new, where, value, new_properties[name], asked=asked, seen=seen):
             found.append(f"{where}: member {name} is no value of the map it was added to")
     return found
 
